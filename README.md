@@ -1,16 +1,16 @@
 # NordicSave
 
-**God of War (2018) Save Conversion Tool**
+**God of War (2018) Save Conversion Tool. Ragnarok support coming soon.**
 
 Converts God of War (2018) saves between PS4 and PC, in both directions. Converted saves work with Continue and Load, not just New Game+. It also has an optional cheat menu, which works with or without converting.
 
-Windows users can download the EXE prebuilt with python 3 from the [releases](https://github.com/Papa-Hehs/God-of-War-Save-Convert/releases) tab.
+[releases](https://github.com/Papa-Hehs/God-of-War-Save-Convert/releases) are here.
 
 ## You need
 
 - Python 3.8 or newer ([python.org](https://www.python.org/downloads/))
 - A **decrypted** PS4 save, called `memory.dat`. This app does not decrypt or re-encrypt saves.
-- A PC save, called `game.sav`, from `%USERPROFILE%\Saved Games\God of War\<number>\` OPTIONAL IF YOU'RE CONVERTING PS4 TO PC
+- A PC save, called `game.sav`, from `%USERPROFILE%\Saved Games\God of War\<number>\` THIS IS OPTIONAL BUT RECOMMENDED IF YOU'RE CONVERTING PS4 TO PC
 
 | Direction | Save to convert | Your own save on the other platform |
 |---|---|---|
@@ -22,7 +22,7 @@ Your account details and settings are kept from the second file.
 ## Use it
 
 1. **Back up the save you're about to replace.** On PC, also turn off Steam Cloud for the game.
-2. Double-click `NordicSave.py`.
+2. Open `NordicSave.py`.
 3. Press **1** for PS4 to PC or **2** for PC to PS4, then Enter. (**3** edits a save without converting it. See [Cheats](#cheats).)
 4. Choose your files. If `memory.dat` or `game.sav` are next to the app, it offers to use them. You can also drag both files onto the app before choosing.
 5. When it asks **Add cheats?**, press Enter for no, or type **y**.
@@ -35,13 +35,13 @@ The new file **replaces every slot** in the save you copy it over. Your original
 
 ## Cheats
 
-Say **y** to **Add cheats?** after converting, or choose **3** from the main menu to edit a PC or decrypted PS4 save directly. An edited save goes into the `edited` folder.
+Press **y** to **Add cheats?** after converting, then press enter, or choose **3** from the main menu to edit a PC or decrypted PS4 save directly. An edited save goes into the `edited` folder.
 
 Pick one slot or all of them, then set an amount for any item, or max everything listed. It covers Hacksilver, XP, and 17 crafting resources and realm currencies.
 
 - **Only items already listed in your save can be changed.** Early saves may show just Hacksilver and XP. Adding items you haven't found isn't supported yet.
 - Some resource names are best guesses based on the game's internal names.
-- Keep a clean backup. Having unlimited resources can spoil the game's balance.
+- Keep a clean backup.
 
 ## Without the menu
 
@@ -60,11 +60,9 @@ python NordicSave.py --to-ps4 game.sav memory.dat
 
 **Both directions are confirmed working in game** by me, with saves from PS4 build `0x51B17D`, Steam build `0x48981E`.
 
-Version 1.1 also converts Stone Falls, Veithurgard and 100% completion saves, which 1.0 skipped. Those pass every layout check but haven't been confirmed in game yet.
+**Cheats:** changing Hacksilver and XP is confirmed working in game on PC.
 
-**Cheats:** changing Hacksilver is confirmed working in game on PC. The other items use the same method but haven't been individually confirmed.
-
-New Game+ and other game versions are untested. If a slot is skipped or crashes, please report the app's output, the area you were in, and your game version.
+New Game+ and other game versions are untested. If a slot is skipped or crashes, please report the app's output, the area you were in, and your game version (PS4 or Steam, APP VERSION ID).
 
 ## What it changes
 
