@@ -5,8 +5,8 @@ Converts a **decrypted** PS4 save (`memory.dat`) to a PC save (`game.sav`), so t
 ## You need
 
 - Python 3.8 or newer ([python.org](https://www.python.org/downloads/))
-- Your PS4 save, already decrypted. The original file is called `memory.dat` and is exactly 33,554,400 bytes. A renamed copy works too. This tool does not decrypt saves.
-- Recommended: any `game.sav` made by your own copy of the PC game. Your account details and settings are copied from it.
+- Your PS4 save, already decrypted. The original file is called `memory.dat`. A renamed copy works too. This tool does not decrypt saves.
+- OPTIONAL but Recommended: any `game.sav` made by your own copy of the PC game. Your account details and settings are copied from it. Not needed but it's helpful
 
 ## Use it
 
@@ -20,7 +20,7 @@ Converts a **decrypted** PS4 save (`memory.dat`) to a PC save (`game.sav`), so t
 3. Copy the new `converted/game.sav` to `%USERPROFILE%\Saved Games\God of War\<number>\game.sav`.
 4. Load it, play past a checkpoint, make a new save, and reload that before relying on it.
 
-The tool never changes your original files. It skips any slot it doesn't recognise and tells you why.
+The tool never changes your original files. It skips any slot it doesn't recognize and tells you why.
 
 | Option | What it does |
 |---|---|
@@ -30,7 +30,7 @@ The tool never changes your original files. It skips any slot it doesn't recogni
 
 ## Tested so far
 
-Developed from one player's PS4 saves (build `0x51B17D`, 11 slots, all in The River Pass) and compared with PC saves from build `0x48981E`. Later areas, New Game+ and other game versions are untested. If a slot is skipped or crashes, please report the tool's output, the area you were in and your game version.
+Developed from my personal PS4 saves (build `0x51B17D`, 11 slots, all in The River Pass) and compared with PC saves from build `0x48981E`. Later areas, New Game+ and other game versions are untested. If a slot is skipped or crashes, please report the tool's output, the area you were in and your game version.
 
 ## What it changes
 
