@@ -55,7 +55,7 @@ def summarize(name, data, platform):
         start = engine.slot_start(index)
         title, _, played = engine.describe(data, start).rpartition(" [")
         slot = {"index": index, "title": title, "played": played.rstrip("]"),
-                "problem": None, "amounts": {}}
+                "problem": None, "amounts": {}, "editable": True}
         try:
             engine.convert_slot(data, start, platform, other(platform), 0,
                                 False)
@@ -63,12 +63,15 @@ def summarize(name, data, platform):
             slot["problem"] = str(error)
         try:
             offsets = engine.find_amounts(data, index)
-            for item, _, _ in engine.CHEATS:
+            for item, *_ in engine.CHEATS:
                 at = offsets.get(engine.name_hash(item))
                 if at is not None:
                     slot["amounts"][item] = engine.u32(data, at)
+            level = engine.get_difficulty(data, index)
+            if level is not None:
+                slot["amounts"]["DIFFICULTY"] = level
         except engine.SaveError:
-            pass            # the save can still be converted, just not edited
+            slot["editable"] = False     # it can still be converted
         slots.append(slot)
     return {"name": name, "platform": platform.name, "slots": slots}
 
@@ -136,12 +139,18 @@ class App:
         else:
             raise engine.SaveError("Unknown request.")
 
-        known = {item for item, _, _ in engine.CHEATS}
+        known = {item for item, *_ in engine.CHEATS}
         present = set(engine.used_slots(out))
         edited = 0
         for slot, amounts in changes.items():
             if int(slot) not in present:
                 continue    # this slot was skipped
+            level = amounts.pop("DIFFICULTY", None)
+            if level is not None:
+                if (type(level) is not int
+                        or not 0 <= level < len(engine.DIFFICULTIES)):
+                    raise engine.SaveError("That isn't a difficulty.")
+                edited += engine.set_difficulty(out, [int(slot)], level)
             for item, amount in amounts.items():
                 if (item not in known or type(amount) is not int
                         or not 0 <= amount <= engine.HIGHEST_AMOUNT):
@@ -232,6 +241,7 @@ class Handler(BaseHTTPRequestHandler):
             start = {"token": self.server.token, "version": engine.VERSION,
                      "live": bool(live_pc_saves()),
                      "highest": engine.HIGHEST_AMOUNT,
+                     "difficulties": list(engine.DIFFICULTIES),
                      "items": [list(item) for item in engine.CHEATS]}
             page = PAGE.replace("/*START*/null", json.dumps(start))
             return self.reply(page.encode("utf-8"), "text/html")
@@ -386,6 +396,8 @@ ul { list-style: none; margin: 12px 0 0; padding: 0; }
 .saves .problem { grid-column: 1 / -1; margin: 2px 0 0; }
 .scope { display: flex; gap: 10px; margin-top: 12px; align-items: center; }
 .scope select { flex: 1; min-width: 0; padding: 7px 8px; background: #fff; border: 1px solid var(--slate); }
+.scope select.changed { background: var(--lichen); }
+.saves .level { grid-column: 1 / -1; font-size: 13px; color: var(--slate); }
 .items li { border-top: 1px solid var(--line); padding: 7px 0; display: grid;
   grid-template-columns: 1fr 186px auto; gap: 8px; align-items: center; }
 .items input { width: 100%; padding: 6px 9px; background: #fff; text-align: right;
@@ -435,10 +447,11 @@ footer .plain { color: var(--fjord); }
   <div class="work" id="work" hidden>
     <section><h2>Saves in this file</h2><ul class="saves" id="saves"></ul></section>
     <section id="cheats">
-      <h2>Amounts</h2>
+      <h2>Changes</h2>
       <p class="note" id="cheatnote"></p>
       <div class="scope"><label for="scope">Change in</label><select id="scope"></select>
-        <button class="plain" id="maxall">Max all</button></div>
+        <button class="plain" id="maxall">Max what I have</button></div>
+      <div class="scope" id="level"><label for="difficulty">Difficulty</label><select id="difficulty"></select></div>
       <ul class="items" id="items"></ul>
     </section>
   </div>
@@ -542,10 +555,11 @@ const inScope = () => usable().filter(s => scope === "all" || s.index === +scope
 
 function setAmount(item, amount) {       // amount null: back to the original
   const mine = changes[sourcePlace()];
+  const addable = (START.items.find(i => i[0] === item) || [])[3];
   for (const slot of inScope()) {
-    if (!(item in slot.amounts)) continue;
+    if (!(item in slot.amounts) && !(addable && slot.editable)) continue;
     mine[slot.index] = mine[slot.index] || {};
-    if (amount === null || amount === slot.amounts[item]) delete mine[slot.index][item];
+    if (amount === null || amount === (slot.amounts[item] ?? 0)) delete mine[slot.index][item];
     else mine[slot.index][item] = amount;
     if (!Object.keys(mine[slot.index]).length) delete mine[slot.index];
   }
@@ -559,6 +573,8 @@ function renderWork() {
   $("saves").replaceChildren(...file.slots.map(slot => {
     const row = el("li", {}, el("span", { textContent: slot.title }),
       el("span", { className: "played", textContent: slot.played }));
+    if ("DIFFICULTY" in slot.amounts)
+      row.append(el("span", { className: "level", textContent: START.difficulties[slot.amounts.DIFFICULTY] }));
     if (slot.problem && mode !== "edit")
       row.append(el("p", { className: "problem", textContent: "Can't be converted: " + slot.problem }));
     return row;
@@ -571,17 +587,27 @@ function renderWork() {
   $("scope").value = scope;
 
   const mine = changes[sourcePlace()], slots = inScope(), rows = [];
-  for (const [item, label, most] of START.items) {
-    const having = slots.filter(s => item in s.amounts);
+  const leveled = slots.filter(s => "DIFFICULTY" in s.amounts);
+  const levels = new Set(leveled.map(s => (mine[s.index] || {}).DIFFICULTY ?? s.amounts.DIFFICULTY));
+  $("level").hidden = !leveled.length;
+  $("difficulty").replaceChildren(
+    ...(levels.size > 1 ? [el("option", { value: "", textContent: "Mixed, leave as they are" })] : []),
+    ...START.difficulties.map((name, i) => el("option", { value: i, textContent: name })));
+  $("difficulty").value = levels.size === 1 ? [...levels][0] : "";
+  $("difficulty").className = leveled.some(s => (mine[s.index] || {}).DIFFICULTY !== undefined) ? "changed" : "";
+  for (const [item, label, most, addable] of START.items) {
+    const having = slots.filter(s => item in s.amounts || (addable && s.editable));
     if (!having.length) continue;
+    const missing = !having.some(s => item in s.amounts);
     const range = values => { const lo = Math.min(...values), hi = Math.max(...values);
       return lo === hi ? fmt(lo) : fmt(lo) + " to " + fmt(hi); };
-    const now = having.map(s => (mine[s.index] || {})[item] ?? s.amounts[item]);
+    const now = having.map(s => (mine[s.index] || {})[item] ?? s.amounts[item] ?? 0);
     const isChanged = having.some(s => (mine[s.index] || {})[item] !== undefined);
     const input = el("input", { type: "text", inputMode: "numeric", id: "item-" + item,
       value: isChanged && Math.min(...now) === Math.max(...now) ? fmt(now[0]) : "",
-      placeholder: range(now), className: isChanged ? "changed" : "",
-      title: "Was " + range(having.map(s => s.amounts[item])) });
+      placeholder: missing && !isChanged ? "Not found yet" : range(now), className: isChanged ? "changed" : "",
+      title: missing ? "Not in this save yet. Enter an amount to add it."
+        : "Was " + range(having.map(s => s.amounts[item] ?? 0)) });
     input.onchange = () => {
       const text = input.value.replace(/[,\s]/g, "");
       if (text && (!/^\d+$/.test(text) || +text > START.highest)) {
@@ -599,7 +625,7 @@ function renderWork() {
   $("maxall").disabled = !rows.length;
   $("cheatnote").textContent = rows.length
     ? (mode === "edit" ? "" : "Leave these alone for a plain conversion. ") +
-      "Only items a save already has are listed."
+      "You can also add resources marked Not found yet."
     : "The amounts in this save can't be read, so they can't be changed.";
 }
 
@@ -626,8 +652,8 @@ function renderFooter() {
   if (!file) return say(mode === "edit" ? "Choose a save to edit." : "Choose the save to convert.");
   if (!count) return say("There's nothing in this file that can be used.");
   if (need) return say("Now add a decrypted memory.dat from your own console.");
-  if (mode === "edit" && !changed) return say("Change an amount to continue.");
-  say(changed ? "Ready, with changed amounts in " + plural(changed, "save") + "."
+  if (mode === "edit" && !changed) return say("Change something to continue.");
+  say(changed ? "Ready, with changes in " + plural(changed, "save") + "."
     : "Ready. Your original files won't be changed.");
 }
 
@@ -659,6 +685,7 @@ tabs.forEach((tab, i) => {
 });
 $("picker").onchange = e => loadFiles(e.target.dataset.place, e.target.files);
 $("scope").onchange = e => { scope = e.target.value; renderLater(); };
+$("difficulty").onchange = e => { setAmount("DIFFICULTY", e.target.value === "" ? null : +e.target.value); renderLater(); };
 $("maxall").onclick = () => {
   for (const [item, , most] of START.items) {
     const mine = changes[sourcePlace()], keep = scope;

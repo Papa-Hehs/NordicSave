@@ -18,15 +18,17 @@ import struct
 import sys
 from collections import namedtuple
 
-VERSION = "1.1"
+VERSION = "1.2"
 
 # ---- What differs between the platforms ------------------------------------
 # Pool entry: slot, index, active, name[32], unknown, 64 unchanged bytes.
 Platform = namedtuple(
-    "Platform", "name filename signature level_version pool flag folder")
-PS4 = Platform("PS4", "memory.dat", bytes.fromhex("11b2d08d"), 0x136,
+    "Platform", "name filename signature level_versions pool flag folder")
+# level_versions: every one that platform can load, newest first. Older PS4 game
+# versions use the same one as PC.
+PS4 = Platform("PS4", "memory.dat", bytes.fromhex("11b2d08d"), (0x136, 0x135),
                struct.Struct("<IHB32sB64s"), 7, "converted_for_PS4")
-PC = Platform("PC", "game.sav", bytes.fromhex("57d41ad3"), 0x135,
+PC = Platform("PC", "game.sav", bytes.fromhex("57d41ad3"), (0x135,),
               struct.Struct("<III32sI64s"), 1, "converted_for_PC")
 PC_BUILD = 0x48981E       # used when no PC save is given
 
@@ -114,13 +116,23 @@ def find_levels(world, version):
         at = end + LEVEL_TRAILER
 
 
-def convert_world(world, source, target):
+def level_version_of(world, platform):
+    for version in platform.level_versions:
+        try:
+            find_levels(world, version)
+            return version
+        except SaveError:
+            pass
+    raise SaveError("no level records found (made by another game version?)")
+
+
+def convert_world(world, source, target, target_version=None):
     if world[:4] == target.signature:
         raise SaveError("already in %s format" % target.name)
     if world[:4] != source.signature:
         raise SaveError("unknown world signature %s (made by another game "
                         "version?)" % world[:4].hex())
-    levels, pools_start = find_levels(world, source.level_version)
+    levels, pools_start = find_levels(world, level_version_of(world, source))
     pools_end = len(world) - WORLD_FOOTER
     count, extra = divmod(pools_end - pools_start, source.pool.size)
     if count < 1 or extra:
@@ -129,7 +141,8 @@ def convert_world(world, source, target):
     out = bytearray(world[:pools_start])
     out[:4] = target.signature
     for at in levels:
-        struct.pack_into("<H", out, at + 0x22, target.level_version)
+        struct.pack_into("<H", out, at + 0x22,
+                         target_version or target.level_versions[0])
     entries = source.pool.iter_unpack(world[pools_start:pools_end])
     for number, entry in enumerate(entries):
         if entry[1] != number or not NAME.fullmatch(entry[3]):
@@ -184,12 +197,29 @@ def describe(data, start):
                               minutes // 60, minutes % 60)
 
 
-def convert_slot(data, start, source, target, build, keep_flag):
+def game_version(own, target):
+    """Return (build, level version) used by the game that made `own`."""
+    starts = [slot_start(index) for index in range(SLOT_COUNT)
+              if u32(own, slot_start(index))
+              and u32(own, slot_start(index) + S_WORLD_LEN)]
+    if not starts:
+        return u32(own, F_BUILD), target.level_versions[0]
+    # The file header keeps the version that first created the file, so go by
+    # the newest save instead.
+    start = max(starts, key=lambda at: u32(own, at))
+    length = u32(own, start + S_WORLD_LEN)
+    world = own[start + S_WORLD:start + S_WORLD + length]
+    return u32(own, start + S_BUILD), level_version_of(world, target)
+
+
+def convert_slot(data, start, source, target, build, keep_flag,
+                 target_version=None):
     length = u32(data, start + S_WORLD_LEN)
     if length > WORLD_MAX:
         raise SaveError("bad world data length")
     world, levels, pools = convert_world(
-        data[start + S_WORLD:start + S_WORLD + length], source, target)
+        data[start + S_WORLD:start + S_WORLD + length], source, target,
+        target_version)
 
     slot = bytearray(SLOT_SIZE)
     slot[:S_WORLD] = data[start:start + S_WORLD]
@@ -213,9 +243,10 @@ def convert_save(data, own, source, target, keep_flag=False, log=print):
     account details and settings are kept. It is optional when going to PC."""
     if check_file(data, source) is None:
         raise SaveError("The %s save has no save slots in it." % source.name)
+    version = None
     if own is not None:
         check_file(own, target)
-        build = u32(own, F_BUILD)
+        build, version = game_version(own, target)
     elif target is PC:
         build = PC_BUILD
     else:
@@ -224,7 +255,8 @@ def convert_save(data, own, source, target, keep_flag=False, log=print):
 
     out = bytearray(FILE_SIZE)
     out[:SLOTS_START] = (data if own is None else own)[:SLOTS_START]
-    put32(out, F_BUILD, build)
+    if own is None:
+        put32(out, F_BUILD, build)
     converted = skipped = 0
     for index in range(SLOT_COUNT):
         start = slot_start(index)
@@ -232,7 +264,7 @@ def convert_save(data, own, source, target, keep_flag=False, log=print):
             continue
         try:
             slot, levels, pools = convert_slot(data, start, source, target,
-                                               build, keep_flag)
+                                               build, keep_flag, version)
         except SaveError as error:
             skipped += 1
             log("  Slot %2d  SKIPPED  %s: %s"
@@ -249,35 +281,99 @@ def convert_save(data, own, source, target, keep_flag=False, log=print):
 
 # ---- Cheats ----------------------------------------------------------------
 # The game stores a hash of each item's internal name, never the name itself.
-# Items are only listed once the player has found them, and only amounts of
-# listed items are changed here. Adding new items is not supported.
-CHEATS = (  # internal name, name to show, "max" amount
-    ("HACKSILVER", "Hacksilver", 999999),
-    ("ECONOMYXP", "XP", 999999),
-    ("NIFLHEIMCURRENCY", "Niflheim currency (Mist Echoes)", 999999),
-    ("ASGARDIANSTEEL", "Asgardian Steel", 999),
-    ("PERFECTASGARDIANSTEEL", "Perfect Asgardian Steel", 999),
-    ("PUREREALMESSENCE", "Pure Realm Essence", 999),
-    ("ETERNALFROST", "Eternal Frost", 999),
-    ("LEIPTRALLOY", "Leiptr Alloy", 999),
-    ("DRAGONSCALE", "Dragon scale", 999),
-    ("RUNEDUST", "Rune dust", 999),
-    ("GOLEMLOOT", "Ancient (golem) loot", 999),
-    ("TRAVELERLOOT", "Traveler loot", 999),
-    ("COMMONMUSPELHEIMLOOT01", "Muspelheim loot, common", 999),
-    ("RAREMUSPELHEIMLOOT01", "Muspelheim loot, rare 1", 999),
-    ("RAREMUSPELHEIMLOOT02", "Muspelheim loot, rare 2", 999),
-    ("RAREMUSPELHEIMLOOT03", "Muspelheim loot, rare 3", 999),
-    ("NIFLHEIMRARELOOTB", "Niflheim loot, rare B", 999),
-    ("NIFLHEIMRARELOOTC", "Niflheim loot, rare C", 999),
-    ("NIFLHEIMRARELOOTD", "Niflheim loot, rare D", 999),
+# Items are only listed once the player has found them. Some resources can also
+# be added to a save that doesn't have them yet.
+# An internal name starting with # is a hash whose name isn't known.
+CHEATS = (  # internal name, name to show, "max" amount, can be added
+    ("HACKSILVER", "Hacksilver", 999999, False),
+    ("ECONOMYXP", "XP", 999999, False),
+    ("#4fe77dd1948e3d8e", "Soft Svartalfheim Steel", 999, True),
+    ("#fb088c3fea99cdf9", "Solid Svartalfheim Steel", 999, True),
+    ("#337bfcfb3702d3fe", "Hardened Svartalfheim Steel", 999, True),
+    ("BOATLOOT", "Aegir's Gold", 999, True),
+    ("#cb1d354180871b19", "World Serpent Scale Fragment", 999, True),
+    ("#d419354180871b19", "World Serpent Scale", 999, True),
+    ("#4a6d4af7e1ab5efe", "Dust of Realms", 999, True),
+    ("RUNEDUST", "Enchanted Dust", 999, True),
+    ("#edb4476e71735cc3", "Frozen Flame", 5, False),
+    ("ETERNALFROST", "Eternal Frost", 999, True),
+    ("#620152a93e74457a", "Glacial Catalyst", 999, True),
+    ("#f581a75e12b05129", "Unyielding Cinders", 999, True),
+    ("UNSTABLEORE", "Unstable Ore", 999, True),
+    ("OBLIVIONSTONE", "Oblivion Stone", 999, True),
+    ("PUREREALMESSENCE", "Pure Essence of Realms", 999, True),
+    ("PRISTINERUNEDUST", "Pristine Dust of the Realm", 999, True),
+    ("PRISTINEORE", "Pristine Ore of the Realm", 999, True),
+    ("PRISTINESCALES", "Pristine Scales of the Realm", 999, True),
+    ("COMMONMUSPELHEIMLOOT01", "Smoldering Ember", 999, True),
+    ("RAREMUSPELHEIMLOOT01", "Crest of Flame", 999, True),
+    ("RAREMUSPELHEIMLOOT02", "Greater Crest of Flame", 999, True),
+    ("RAREMUSPELHEIMLOOT03", "Crest of Surtr", 999, True),
+    ("NIFLHEIMCURRENCY", "Mist Echoes", 999999, True),
+    ("NIFLHEIMRARELOOTB", "Niflheim Alloy", 999, True),
+    ("NIFLHEIMRARELOOTC", "Haze Weave", 999, True),
+    ("NIFLHEIMRARELOOTD", "Aesirbane", 999, True),
+    ("#42c18c7cf2f1cbf9", "Ivaldi's Rusted Armor", 9, True),
+    ("#888de11a0da6cfdc", "Chaos Flame", 4, False),
+    ("DRAGONSCALE", "Dragon Tear", 5, False),
+    ("LEIPTRALLOY", "Leiptr Alloy", 999, False),
+    ("ASGARDIANSTEEL", "Asgardian Steel", 999, False),
+    ("PERFECTASGARDIANSTEEL", "Perfect Asgardian Steel", 999, False),
+    ("GOLEMLOOT", "Ancient's Rubble", 999, False),
+    ("#a0b61b936085580f", "Ancient's Heart", 999, False),
+    ("TRAVELERLOOT", "Traveler's Grisly Trophy", 999, False),
+    ("#da0183d7a35f3534", "Traveler's Armor Shard", 999, False),
+    ("UB_TOKEN", "Corrupted Remnant", 999, False),
 )
+# The game keeps every item in one fixed order. These are the hashes of the
+# first items in it, up to the last one that can be added here.
+ITEM_ORDER = bytes.fromhex(
+    "8a9a9b831cf67c9cc65f86131000000019682628084aea3874a0ea5ce2ecf857"
+    "9e5240d27406e85a23822d3bdc66efeb30862d3bdc66efeb419a2d3bdc66efeb"
+    "569e2d3bdc66efeb67922d3bdc66efeb74962d3bdc66efeb85eb2d3bdc66efeb"
+    "8aef2d3bdc66efebffae6fd160fbd7e9e971165c164c2606da0183d7a35f3534"
+    "192f9fbde664a1d1a0b61b936085580ff54355fa3ab3c7ffabb9d040f075775a"
+    "babdd040f075775a8db1d040f075775a9cb5d040f075775a6f4ad040f075775a"
+    "7e4ed040f075775a188cef8bfe1e82f5ebb0ef8bfe1e82f5fab4ef8bfe1e82f5"
+    "cdb8ef8bfe1e82f5dcbcef8bfe1e82f5afa0ef8bfe1e82f53ff4b9dbd9f07b2f"
+    "20f0b9dbd9f07b2f51ecb9dbd9f07b2f42e8b9dbd9f07b2f73e4b9dbd9f07b2f"
+    "64e0b9dbd9f07b2f95dcb9dbd9f07b2f86d8b9dbd9f07b2fb7d4b9dbd9f07b2f"
+    "ae9e85e029a5431f51111430a99eda6b40151430a99eda6b37091430a99eda6b"
+    "260d1430a99eda6b15011430a99eda6b04051430a99eda6b0cff1530a99eda6b"
+    "1dfb1530a99eda6b2ef71530a99eda6bd77d5b2664160cd5e9e716bd0cc5466c"
+    "f8e316bd0cc5466c8fff16bd0cc5466c9efb16bd0cc5466cadf716bd0cc5466c"
+    "bcf316bd0cc5466c43cf16bd0cc5466c61c716bd0cc5466c5a8dd51ce1934785"
+    "d9243cc54231d753e8283cc54231d753fb2c3cc54231d75385343cc54231d753"
+    "b4383cc54231d753a73c3cc54231d75356c33cc54231d75341c73cc54231d753"
+    "3fb3ee3cf5d64d921de71aa32d0c79f7cc1b3e5c878842b3623486f325b97a3a"
+    "418f903c792c6b9c6d92a12b3dc4a4276a13db1c163c952df3cbc3d285bfb35d"
+    "12ab24bf8c1915f99ef19674bba14e4ca9fd9674bba14e4cb8f99674bba14e4c"
+    "4b849674bba14e4cc1c73f707a31255c9a2546eff57b36e5863d6e7a894d04bc"
+    "4fe77dd1948e3d8efb088c3fea99cdf9337bfcfb3702d3feedb4476e71735cc3"
+    "2c2ee7258eccbc165d32e7258eccbc167236e7258eccbc16888de11a0da6cfdc"
+    "a7feb898659f86bbb6fab898659f86bb45c6b898659f86bb54c2b898659f86bb"
+    "e563b049bab288db68fe54101d9e9f5d4a6d4af7e1ab5efecb1d354180871b19"
+    "d419354180871b19ac739c21d3a7ae21494454d0cd61efb0c5a343bfee8a9121"
+    "f581a75e12b05129fcc6b87b4c8e41dc04be0462249e0a4a4d2c6b433e5ab2ff"
+    "a9af08c297618440620152a93e74457af09a7e73afaaf298b5afc7502b0020f2"
+    "1ca69e73cb0383626dba9e73cb0383627ebe9e73cb038362a77f6d97ed4cf464"
+    "b67b6d97ed4cf46445476d97ed4cf46454436d97ed4cf464634f6d97ed4cf464"
+    "a3ce6e0f87ffc5ba2e64f43320665d843d60f43320665d84cc9ff43320665d84"
+    "42c18c7cf2f1cbf96d326716a5d804ff2d53d4c7e8c08a0b0ae62c2440540261"
+    "1f983c124694f828cd91c4975e6a48a3a8e93c8f4e499c126b80848f5fe35279"
+    "a79b11843bd21c83a43b29e255098efc3bb0256e5dd3a4554d3bbab0d87d5d4a")
+ITEM_ORDER = [ITEM_ORDER[at:at + 8] for at in range(0, len(ITEM_ORDER), 8)]
 HIGHEST_AMOUNT = 9999999
+DIFFICULTIES = ("Give Me a Story", "Give Me a Balanced Experience",
+                "Give Me a Challenge", "Give Me God of War")
+S_DIFFICULTY = 0x110      # also kept in the third byte of the inventory
 INVENTORY_LEN, INVENTORY = S_BLOCKS[1][0], S_BLOCKS[1][1]
 INVENTORY_MARK = bytes.fromhex("c6954800")
 
 
 def name_hash(name):
+    if name.startswith("#"):
+        return bytes.fromhex(name[1:])
     value = 0
     for byte in name.upper().encode("ascii"):
         value = (value + byte) & 0xFFFFFFFFFFFFFFFF
@@ -309,14 +405,64 @@ def find_amounts(data, index):
     return amounts
 
 
+def get_difficulty(data, index):
+    """0 to 3, or None if this slot doesn't look as expected."""
+    start = slot_start(index)
+    value = u32(data, start + S_DIFFICULTY)
+    if value < len(DIFFICULTIES) and data[start + INVENTORY + 2] == value:
+        return value
+    return None
+
+
+def set_difficulty(data, slots, value):
+    """Returns how many slots were changed."""
+    changed = 0
+    for index in slots:
+        if get_difficulty(data, index) not in (None, value):
+            put32(data, slot_start(index) + S_DIFFICULTY, value)
+            data[slot_start(index) + INVENTORY + 2] = value
+            changed += 1
+    return changed
+
+
+def can_add(name):
+    return any(item[0] == name and item[3] for item in CHEATS)
+
+
+def add_item(data, index, name, amount):
+    """Add an item that a slot doesn't have, the way the game does it."""
+    begin = slot_start(index) + INVENTORY
+    length = u32(data, slot_start(index) + INVENTORY_LEN)
+    count = u32(data, begin + 0x11)
+    amounts = find_amounts(data, index)
+    wanted = name_hash(name)
+    place = {item: number for number, item in enumerate(ITEM_ORDER)}
+    known = [place.get(item, len(place)) for item in amounts]
+    if (wanted in amounts or known != sorted(known)
+            or length + 16 > S_BLOCKS[1][2] - INVENTORY):
+        raise SaveError("Items can't be added to slot %d." % index)
+    at = begin + 0x1D + 16 * sum(number < place[wanted] for number in known)
+    end = begin + length
+    data[at:end + 16] = (wanted + struct.pack("<II", amount, count)
+                         + bytes(data[at:end]))
+    put32(data, begin + 0x05, u32(data, begin + 0x05) + 16)
+    put32(data, begin + 0x11, count + 1)
+    put32(data, slot_start(index) + INVENTORY_LEN, length + 16)
+
+
 def set_amount(data, slots, name, amount):
-    """Set an item in every given slot that has it. Returns how many did."""
+    """Set an item in the given slots, adding it where that's supported.
+    Returns how many slots were changed."""
     changed = 0
     for index in slots:
         offset = find_amounts(data, index).get(name_hash(name))
         if offset is not None:
             put32(data, offset, amount)
-            changed += 1
+        elif can_add(name) and amount:
+            add_item(data, index, name, amount)
+        else:
+            continue
+        changed += 1
     return changed
 
 
@@ -335,29 +481,48 @@ def choose_slots(data):
         print("Please type a slot number from the list, or A.")
 
 
+def difficulty_menu(data, slots):
+    print("\nChange the difficulty to:\n")
+    for number, name in enumerate(DIFFICULTIES, 1):
+        print("   %d. %s" % (number, name))
+    choice = input("\nChoose, or press Enter to leave it: ").strip()
+    if choice in ("1", "2", "3", "4"):
+        return bool(set_difficulty(data, slots, int(choice) - 1))
+    return False
+
+
 def cheat_menu(data):
     """Let the user change amounts in `data`. Returns True if any changed."""
     slots = choose_slots(data)
     changed = False
     while True:
         rows = []
-        for name, label, most in CHEATS:
+        for name, label, most, addable in CHEATS:
             found = [find_amounts(data, index).get(name_hash(name))
                      for index in slots]
             values = sorted({u32(data, at) for at in found if at is not None})
-            if values:
+            if values or addable:
                 rows.append((name, label, most, values))
         print("\n---------------- Cheats ----------------\n")
         for number, (_, label, _, values) in enumerate(rows, 1):
-            amount = format(values[0], ",")
+            amount = format(values[0], ",") if values else "not found yet"
             if len(values) > 1:
                 amount += " to " + format(values[-1], ",")
             print("  %2d. %-34s %s" % (number, label, amount))
-        print("\n   M. Max everything listed")
+        levels = sorted({get_difficulty(data, index) for index in slots}
+                        - {None})
+        if levels:
+            print("\n   F. Difficulty: %s"
+                  % ", ".join(DIFFICULTIES[level] for level in levels))
+        print("%s   M. Max everything you already have"
+              % ("" if levels else "\n"))
         print("   D. Done\n")
         choice = input("Choose: ").strip().lower()
         if choice == "d":
             return changed
+        if choice == "f" and levels:
+            changed = difficulty_menu(data, slots) or changed
+            continue
         if choice == "m":
             for name, _, most, values in rows:
                 # Never lower something that is already above our maximum.
@@ -368,7 +533,7 @@ def cheat_menu(data):
                         changed = True
             continue
         if not choice.isdigit() or not 1 <= int(choice) <= len(rows):
-            print("Please type a number from the list, M or D.")
+            print("Please type a number or letter from the list.")
             continue
         name, label, most, _ = rows[int(choice) - 1]
         text = input("%s: new amount, or M for %s: "
@@ -418,10 +583,16 @@ def browse(title, platform):
         root.destroy()
 
 
+def app_folder():
+    # In an EXE, __file__ is in a temporary folder, so use the EXE's own path.
+    frozen = getattr(sys, "frozen", False)
+    return os.path.dirname(os.path.abspath(
+        sys.executable if frozen else __file__))
+
+
 def choose(platform, title, interactive):
     """Offer the file next to this app, otherwise browse for one."""
-    beside = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                          platform.filename)
+    beside = os.path.join(app_folder(), platform.filename)
     if interactive and os.path.isfile(beside):
         if ask_yes("Found %s next to this app. Use it?" % platform.filename,
                    True):
