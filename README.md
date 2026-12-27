@@ -2,6 +2,8 @@
 
 Converts God of War (2018) saves between PS4 and PC, in both directions. Converted saves work with Continue and Load, not just New Game+.
 
+Windows users can download the EXE prebuilt with python 3 from the [releases](https://github.com/Papa-Hehs/God-of-War-Save-Convert/releases/tag/1.0-INITIAL/) tab.
+
 ## You need
 
 - Python 3.8 or newer ([python.org](https://www.python.org/downloads/))
