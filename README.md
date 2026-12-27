@@ -1,4 +1,4 @@
-# GoW_Save_Converter
+# God of War (2018) Save Conversion Tool
 
 Converts God of War (2018) saves between PS4 and PC, in both directions. Converted saves work with Continue and Load, not just New Game+.
 
