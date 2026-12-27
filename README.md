@@ -6,7 +6,7 @@ Converts God of War (2018) saves between PS4 and PC, in both directions. Convert
 
 - Python 3.8 or newer ([python.org](https://www.python.org/downloads/))
 - A **decrypted** PS4 save, called `memory.dat`. This app does not decrypt or re-encrypt saves.
-- A PC save, called `game.sav`, from `%USERPROFILE%\Saved Games\God of War\<number>\`
+- A PC save, called `game.sav`, from `%USERPROFILE%\Saved Games\God of War\<number>\` OPTIONAL IF YOU'RE CONVERTING PS4 TO PC
 
 | Direction | Save to convert | Your own save on the other platform |
 |---|---|---|
@@ -20,13 +20,13 @@ Your account details and settings are kept from the second file.
 1. **Back up the save you're about to replace.** On PC, also turn off Steam Cloud for the game.
 2. Double-click `GoW_Save_Converter.py`.
 3. Press **1** for PS4 to PC or **2** for PC to PS4, then Enter.
-4. Choose your files. If `memory.dat` or `game.sav` is next to the app, it offers to use it. You can also drag both files onto the app before choosing.
+4. Choose your files. If `memory.dat` or `game.sav` are next to the app, it offers to use them. You can also drag both files onto the app before choosing.
 5. Use the new file:
    - **PS4 to PC:** copy `converted_for_PC/game.sav` over the `game.sav` in your God of War save folder.
    - **PC to PS4:** import `converted_for_PS4/memory.dat` with the program you used to decrypt your save.
 6. Load it, make a new save, and reload that before relying on it.
 
-The new file **replaces every slot** in the save you copy it over. Your original files are never changed. Any slot the app doesn't recognise is skipped, with the reason shown.
+The new file **replaces every slot** in the save you copy it over. Your original files are never changed. Any slot the app doesn't recognize is skipped, with the reason shown.
 
 ## Without the menu
 
@@ -43,9 +43,9 @@ python GoW_Save_Converter.py --to-ps4 game.sav memory.dat
 
 ## Tested so far
 
-**Both directions are confirmed working in game** by one player, with saves from The River Pass (PS4 build `0x51B17D`, Steam build `0x48981E`).
+**Both directions are confirmed working in game** by me, with saves from PS4 build `0x51B17D`, Steam build `0x48981E`.
 
-Later areas, New Game+ and other game versions are untested. If a slot is skipped or crashes, please report the app's output, the area you were in and your game version.
+Later areas, New Game+ and other game versions are untested. If a slot is skipped or crashes, please report the app's output, the area you were in, and your game version.
 
 ## What it changes
 
@@ -62,4 +62,4 @@ Later areas, New Game+ and other game versions are untested. If a slot is skippe
 
 The blocks that appear to hold gear and quest progress are copied unchanged.
 
-Unofficial fan tool, not affiliated with Sony or Santa Monica Studio. Use at your own risk.
+Unofficial tool, not affiliated with Sony or Santa Monica Studio. Use at your own risk. Not responsible if you brick your save or get banned.
