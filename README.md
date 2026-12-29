@@ -1,6 +1,6 @@
-# NordicSave
+# NordicSave-RAGNAROK-TEST
 
-**God of War (2018) Save Conversion and Editing Tool. Ragnarök support coming soon.**
+**God of War (2018) Save Conversion and Editing Tool. Ragnarök BETA SUPPORT ADDED IN THIS BRANCH. EVERYTHING IS UNTESTED, USE AT YOUR OWN RISK!**
 
 Converts God of War (2018) saves between PS4 and PC, in both directions. Converted saves work with Continue and Load, not just New Game+. It also has an optional cheat menu, which works with or without converting.
 
